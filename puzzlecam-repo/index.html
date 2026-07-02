@@ -1,0 +1,1259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>PUZZLE::CAM — gesture photobooth</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Manrope:wght@400;500;600;700&family=Caveat:wght@500;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --void:#05070d;
+    --void-2:#0a0f1a;
+    --panel:rgba(16,22,36,0.55);
+    --panel-strong:rgba(16,22,36,0.82);
+    --line:rgba(140,200,220,0.18);
+    --cyan:#4ff2ff;
+    --cyan-dim:rgba(79,242,255,0.35);
+    --magenta:#ff4fd8;
+    --magenta-dim:rgba(255,79,216,0.35);
+    --amber:#ffcf5c;
+    --ink:#eaf3f7;
+    --muted:#84a0ad;
+    --danger:#ff6b6b;
+    font-family:'Manrope',sans-serif;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;padding:0;background:var(--void);color:var(--ink);height:100%;overflow:hidden;}
+  body{
+    background:
+      radial-gradient(ellipse at 20% -10%, rgba(79,242,255,0.10), transparent 55%),
+      radial-gradient(ellipse at 90% 110%, rgba(255,79,216,0.10), transparent 55%),
+      var(--void);
+  }
+
+  #app{
+    display:grid;
+    grid-template-columns: 1fr 320px;
+    height:100vh;
+    gap:1px;
+  }
+
+  /* ---------- STAGE ---------- */
+  #stageWrap{ position:relative; overflow:hidden; background:#000; }
+  #stageMirror{ position:absolute; inset:0; transform:scaleX(-1); }
+  video{ position:absolute; inset:0; width:100%; height:100%; object-fit:cover; filter:saturate(0.9) contrast(1.05) brightness(0.95); }
+  #handCanvas{ position:absolute; inset:0; width:100%; height:100%; }
+  #fxCanvas{ position:absolute; inset:0; width:100%; height:100%; pointer-events:none; } /* not mirrored — UI text drawn here */
+
+  .scanlines{
+    position:absolute; inset:0; pointer-events:none; mix-blend-mode:overlay; opacity:0.25;
+    background:repeating-linear-gradient(0deg, rgba(255,255,255,0.06) 0px, rgba(255,255,255,0.06) 1px, transparent 1px, transparent 3px);
+  }
+  .vignette{ position:absolute; inset:0; pointer-events:none; box-shadow: inset 0 0 180px 60px rgba(0,0,0,0.75); }
+
+  #flashOverlay{ position:absolute; inset:0; background:#fff; opacity:0; pointer-events:none; z-index:40; }
+
+  /* ---------- TOP BAR ---------- */
+  #topbar{
+    position:absolute; top:0; left:0; right:0; z-index:30;
+    display:flex; align-items:center; justify-content:space-between;
+    padding:18px 26px;
+    background:linear-gradient(180deg, rgba(5,7,13,0.85), transparent);
+  }
+  .brand{ font-family:'Orbitron',sans-serif; font-weight:900; font-size:19px; letter-spacing:0.08em; color:var(--ink); }
+  .brand span{ color:var(--cyan); }
+  .brand small{ display:block; font-family:'Manrope',sans-serif; font-weight:500; font-size:10.5px; letter-spacing:0.14em; color:var(--muted); text-transform:uppercase; margin-top:2px;}
+
+  .status-chip{
+    display:flex; align-items:center; gap:8px;
+    font-family:'Orbitron',sans-serif; font-size:11px; letter-spacing:0.1em; text-transform:uppercase;
+    background:var(--panel); border:1px solid var(--line); backdrop-filter:blur(10px);
+    padding:8px 14px; border-radius:999px; color:var(--muted);
+  }
+  .status-dot{ width:7px; height:7px; border-radius:50%; background:var(--muted); box-shadow:0 0 0 0 rgba(0,0,0,0); transition:background .2s; }
+  .status-dot.live{ background:var(--cyan); box-shadow:0 0 10px 2px var(--cyan-dim); animation:pulse 1.4s infinite; }
+  .status-dot.warn{ background:var(--amber); box-shadow:0 0 10px 2px rgba(255,207,92,0.4); }
+  .status-dot.hot{ background:var(--magenta); box-shadow:0 0 10px 2px var(--magenta-dim); animation:pulse 0.8s infinite; }
+  @keyframes pulse{ 0%,100%{opacity:1;} 50%{opacity:0.45;} }
+
+  /* ---------- BOTTOM HUD TEXT ---------- */
+  #hudBottom{
+    position:absolute; left:0; right:0; bottom:26px; z-index:30;
+    display:flex; flex-direction:column; align-items:center; gap:10px; pointer-events:none;
+  }
+  #hudMsg{
+    font-family:'Orbitron',sans-serif; font-weight:700; font-size:13px; letter-spacing:0.14em; text-transform:uppercase;
+    color:var(--ink); background:var(--panel); border:1px solid var(--line); backdrop-filter:blur(10px);
+    padding:10px 22px; border-radius:999px;
+  }
+  #hudSub{ font-size:12.5px; color:var(--muted); }
+  .pinch-meters{ display:flex; gap:16px; margin-top:2px; }
+  .meter{ display:flex; align-items:center; gap:7px; font-family:'Orbitron',sans-serif; font-size:9.5px; letter-spacing:0.08em; text-transform:uppercase; color:var(--muted); }
+  .meter-bar{ width:66px; height:6px; border-radius:3px; background:rgba(255,255,255,0.08); border:1px solid var(--line); overflow:hidden; }
+  .meter-bar i{ display:block; height:100%; width:0%; background:var(--cyan); transition:width 0.06s linear, background 0.15s; border-radius:3px; }
+  .meter-bar i.hot{ background:var(--amber); box-shadow:0 0 8px rgba(255,207,92,0.6); }
+
+  /* ---------- START / LOADING OVERLAY ---------- */
+  #startOverlay{
+    position:absolute; inset:0; z-index:50; display:flex; align-items:center; justify-content:center;
+    background:radial-gradient(ellipse at center, rgba(10,14,24,0.96), rgba(3,4,8,0.99));
+    text-align:center; padding:24px;
+  }
+  #startOverlay.hidden{ display:none; }
+  .start-card{ max-width:440px; }
+  .start-card .eyebrow{ font-family:'Orbitron',sans-serif; font-size:11px; letter-spacing:0.22em; color:var(--cyan); text-transform:uppercase; margin-bottom:14px; }
+  .start-card h1{ font-family:'Orbitron',sans-serif; font-weight:900; font-size:clamp(28px,5vw,40px); line-height:1.05; margin:0 0 14px; letter-spacing:0.01em; }
+  .start-card h1 em{ font-style:normal; color:var(--cyan); }
+  .start-card p{ color:var(--muted); font-size:14.5px; line-height:1.6; margin:0 0 26px; }
+  .btn{
+    font-family:'Orbitron',sans-serif; font-weight:700; font-size:13px; letter-spacing:0.1em; text-transform:uppercase;
+    padding:14px 30px; border-radius:8px; border:1px solid var(--cyan); background:rgba(79,242,255,0.12); color:var(--cyan);
+    cursor:pointer; transition:all .15s; backdrop-filter:blur(6px);
+  }
+  .btn:hover{ background:rgba(79,242,255,0.22); box-shadow:0 0 24px rgba(79,242,255,0.25); }
+  .btn:disabled{ opacity:0.4; cursor:not-allowed; }
+  .btn.ghost{ border-color:var(--line); color:var(--muted); background:transparent; }
+  .btn.ghost:hover{ background:rgba(255,255,255,0.05); box-shadow:none; color:var(--ink); }
+  .btn.danger{ border-color:rgba(255,107,107,0.5); color:var(--danger); background:rgba(255,107,107,0.08); }
+
+  .loader-row{ display:flex; align-items:center; justify-content:center; gap:10px; margin-top:18px; font-size:12px; color:var(--muted); font-family:'Orbitron',sans-serif; letter-spacing:0.08em;}
+  .loader-ring{ width:14px; height:14px; border-radius:50%; border:2px solid var(--line); border-top-color:var(--cyan); animation:spin 0.9s linear infinite; }
+  @keyframes spin{ to{ transform:rotate(360deg); } }
+  #errorMsg{ margin-top:16px; color:var(--danger); font-size:13px; display:none; }
+
+  /* ---------- SIDEBAR ---------- */
+  #sidebar{
+    background:var(--void-2); border-left:1px solid var(--line);
+    display:flex; flex-direction:column; padding:20px 18px; overflow-y:auto;
+  }
+  .side-head{ display:flex; align-items:center; justify-content:space-between; margin-bottom:16px; }
+  .side-title{ font-family:'Orbitron',sans-serif; font-size:12px; letter-spacing:0.14em; text-transform:uppercase; color:var(--ink); }
+  .side-count{ font-family:'Orbitron',sans-serif; font-size:12px; color:var(--cyan); }
+
+  .progress-dots{ display:flex; gap:8px; margin-bottom:18px; }
+  .progress-dots i{ flex:1; height:4px; border-radius:2px; background:rgba(255,255,255,0.08); }
+  .progress-dots i.on{ background:var(--cyan); box-shadow:0 0 8px var(--cyan-dim); }
+
+  .strip{ display:flex; flex-direction:column; gap:12px; flex:1; }
+  .strip-empty{ color:var(--muted); font-size:12.5px; line-height:1.6; text-align:center; padding:30px 10px; border:1px dashed var(--line); border-radius:10px; }
+  .polaroid-thumb{
+    background:#fff; border-radius:3px; padding:8px 8px 20px; position:relative;
+    box-shadow:0 8px 20px rgba(0,0,0,0.5);
+    animation:dropIn .5s cubic-bezier(.2,.9,.3,1.2);
+  }
+  @keyframes dropIn{ from{ transform:translateY(-16px) rotate(-3deg); opacity:0;} to{ transform:translateY(0) rotate(-1.4deg); opacity:1;} }
+  .polaroid-thumb img{ width:100%; display:block; filter:grayscale(0); border-radius:1px; }
+  .polaroid-thumb .cap{
+    position:absolute; left:0; right:0; bottom:4px; text-align:center;
+    font-family:'Caveat',cursive; font-weight:700; font-size:16px; color:#222;
+  }
+  .clip-link{
+    position:absolute; top:6px; right:6px; width:22px; height:22px; border-radius:50%;
+    background:rgba(0,0,0,0.65); display:flex; align-items:center; justify-content:center; text-decoration:none;
+    font-size:11px; color:#fff;
+  }
+
+  .side-controls{ display:flex; flex-direction:column; gap:10px; margin-top:16px; }
+  .toggle-row{ display:flex; align-items:center; justify-content:space-between; font-size:12.5px; color:var(--muted); padding:4px 2px; }
+  .switch{ position:relative; width:38px; height:20px; }
+  .switch input{ opacity:0; width:0; height:0; }
+  .switch .track{ position:absolute; inset:0; background:rgba(255,255,255,0.12); border-radius:999px; transition:.2s; cursor:pointer; }
+  .switch .track:before{ content:""; position:absolute; width:14px; height:14px; left:3px; top:3px; background:var(--muted); border-radius:50%; transition:.2s; }
+  .switch input:checked + .track{ background:rgba(79,242,255,0.3); }
+  .switch input:checked + .track:before{ transform:translateX(18px); background:var(--cyan); }
+
+  .help-box{ margin-top:16px; border:1px solid var(--line); border-radius:10px; padding:12px 14px; background:var(--panel); }
+  .help-box summary{ cursor:pointer; font-family:'Orbitron',sans-serif; font-size:11px; letter-spacing:0.1em; text-transform:uppercase; color:var(--cyan); }
+  .help-box ul{ margin:10px 0 0; padding-left:16px; font-size:12px; color:var(--muted); line-height:1.7; }
+  .help-box kbd{ background:rgba(255,255,255,0.08); border-radius:4px; padding:1px 6px; font-size:11px; color:var(--ink); }
+
+  /* ---------- STRIP MODAL ---------- */
+  #stripModal{ position:fixed; inset:0; z-index:80; display:flex; align-items:center; justify-content:center; background:rgba(3,4,8,0.9); backdrop-filter:blur(6px); }
+  #stripModal.hidden{ display:none; }
+  .modal-card{ background:var(--panel-strong); border:1px solid var(--line); border-radius:16px; padding:28px; text-align:center; max-width:340px; }
+  .modal-card .eyebrow{ font-family:'Orbitron',sans-serif; font-size:11px; letter-spacing:0.2em; color:var(--cyan); text-transform:uppercase; margin-bottom:10px;}
+  .modal-card h2{ font-family:'Orbitron',sans-serif; font-size:22px; margin:0 0 16px; }
+  #stripCanvasWrap{ background:#111; border-radius:8px; padding:10px; margin-bottom:18px; }
+  #stripCanvas{ width:100%; display:block; border-radius:3px; }
+  .modal-actions{ display:flex; gap:10px; justify-content:center; }
+
+  @media (max-width: 860px){
+    #app{ grid-template-columns:1fr; grid-template-rows: 1fr auto; }
+    #sidebar{ border-left:none; border-top:1px solid var(--line); max-height:220px; flex-direction:row; align-items:center; }
+    .strip{ flex-direction:row; overflow-x:auto; }
+    .side-controls, .help-box{ display:none; }
+  }
+  .sr-only{ position:absolute; width:1px;height:1px; overflow:hidden; clip:rect(0,0,0,0); }
+</style>
+</head>
+<body>
+
+<div id="app">
+
+  <div id="stageWrap">
+    <div id="stageMirror">
+      <video id="webcam" playsinline muted></video>
+      <canvas id="handCanvas"></canvas>
+    </div>
+    <div class="scanlines"></div>
+    <div class="vignette"></div>
+    <canvas id="fxCanvas"></canvas>
+    <div id="flashOverlay"></div>
+
+    <div id="topbar">
+      <div class="brand">PUZZLE<span>::</span>CAM<small>gesture photobooth</small></div>
+      <div class="status-chip"><span id="statusDot" class="status-dot"></span><span id="statusText">offline</span></div>
+    </div>
+
+    <div id="hudBottom">
+      <div id="hudMsg">show both hands to begin</div>
+      <div id="hudSub"></div>
+      <div id="pinchMeters" class="pinch-meters" style="display:none;">
+        <div class="meter"><span class="meter-label">L pinch</span><div class="meter-bar"><i id="meterL"></i></div></div>
+        <div class="meter"><span class="meter-label">R pinch</span><div class="meter-bar"><i id="meterR"></i></div></div>
+      </div>
+    </div>
+
+    <div id="startOverlay">
+      <div class="start-card">
+        <div class="eyebrow">Camera + hand tracking required</div>
+        <h1>Your hands are the <em>camera</em>.</h1>
+        <p>Frame a shot with your index fingers, pinch with both hands to capture, then solve the puzzle by pinching and dragging pieces. Make a fist to save. No installs — everything runs locally in this tab.</p>
+        <button id="startBtn" class="btn">Enable camera</button>
+        <div class="loader-row" id="loaderRow" style="display:none;">
+          <span class="loader-ring"></span><span id="loaderText">loading hand-tracking model…</span>
+        </div>
+        <div id="errorMsg"></div>
+      </div>
+    </div>
+  </div>
+
+  <aside id="sidebar">
+    <div class="side-head">
+      <span class="side-title">Photo strip</span>
+      <span class="side-count" id="sideCount">0 / 3</span>
+    </div>
+    <div class="progress-dots">
+      <i id="dot0"></i><i id="dot1"></i><i id="dot2"></i>
+    </div>
+    <div class="strip" id="stripEl">
+      <div class="strip-empty" id="stripEmpty">Completed puzzles will<br/>appear here as polaroids.</div>
+    </div>
+
+    <div class="side-controls">
+      <div class="toggle-row">
+        Record each solve
+        <label class="switch"><input type="checkbox" id="recordToggle"><span class="track"></span></label>
+      </div>
+      <button id="resetBtn" class="btn ghost">Reset strip</button>
+    </div>
+
+    <details class="help-box">
+      <summary>Gestures &amp; fallback controls</summary>
+      <ul>
+        <li>Raise both hands → tracking starts</li>
+        <li>Index fingers → frame the shot</li>
+        <li>Pinch both hands → 3s countdown + capture</li>
+        <li>Pinch one hand on a piece → drag it</li>
+        <li>Release near its spot → it snaps in</li>
+        <li>Closed fist, hold → save + shatter reveal</li>
+        <li>No camera? Drag pieces with a mouse, and press <kbd>Space</kbd> to capture / <kbd>Enter</kbd> to save.</li>
+      </ul>
+    </details>
+  </aside>
+
+</div>
+
+<div id="stripModal" class="hidden">
+  <div class="modal-card">
+    <div class="eyebrow">Strip complete</div>
+    <h2>Three for three.</h2>
+    <div id="stripCanvasWrap"><canvas id="stripCanvas"></canvas></div>
+    <div class="modal-actions">
+      <button id="downloadStripBtn" class="btn">Download strip</button>
+      <button id="closeModalBtn" class="btn ghost">Keep shooting</button>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+import { HandLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+/* ============================================================
+   CONSTANTS
+============================================================ */
+const GRID = 3;
+const PIECES = GRID * GRID;
+const CAPTURE_SIZE = 480;          // captured photo is a square crop, this many px
+const PUZZLE_CANVAS_SIZE = 560;    // fx canvas puzzle stage square region size
+const TILE = CAPTURE_SIZE / GRID;
+const SNAP_RADIUS = TILE * 0.34;
+const PINCH_ON = 0.32;             // normalized pinch-close threshold (relative to hand scale)
+const PINCH_OFF = 0.48;            // release threshold (hysteresis gap avoids flicker)
+const LANDMARK_SMOOTH = 0.45;      // 0 = no smoothing, 1 = frozen. Cuts jitter on tips/overlay.
+const HAND_TIMEOUT_MS = 350;       // forget smoothing history if a hand disappears this long
+const FIST_HOLD_MS = 650;
+const COUNTDOWN_SECONDS = 3;
+const MAX_PHOTOS = 3;
+
+/* ============================================================
+   DOM
+============================================================ */
+const video = document.getElementById('webcam');
+const handCanvas = document.getElementById('handCanvas');
+const hctx = handCanvas.getContext('2d');
+const fxCanvas = document.getElementById('fxCanvas');
+const fctx = fxCanvas.getContext('2d');
+const flashOverlay = document.getElementById('flashOverlay');
+const hudMsg = document.getElementById('hudMsg');
+const hudSub = document.getElementById('hudSub');
+const statusDot = document.getElementById('statusDot');
+const statusText = document.getElementById('statusText');
+const startOverlay = document.getElementById('startOverlay');
+const startBtn = document.getElementById('startBtn');
+const loaderRow = document.getElementById('loaderRow');
+const loaderText = document.getElementById('loaderText');
+const errorMsg = document.getElementById('errorMsg');
+const stripEl = document.getElementById('stripEl');
+const stripEmpty = document.getElementById('stripEmpty');
+const sideCount = document.getElementById('sideCount');
+const recordToggle = document.getElementById('recordToggle');
+const resetBtn = document.getElementById('resetBtn');
+const stripModal = document.getElementById('stripModal');
+const stripCanvas = document.getElementById('stripCanvas');
+const downloadStripBtn = document.getElementById('downloadStripBtn');
+const closeModalBtn = document.getElementById('closeModalBtn');
+const dots = [document.getElementById('dot0'), document.getElementById('dot1'), document.getElementById('dot2')];
+const pinchMeters = document.getElementById('pinchMeters');
+const meterL = document.getElementById('meterL');
+const meterR = document.getElementById('meterR');
+
+/* ============================================================
+   AUDIO — everything synthesized, no audio files
+============================================================ */
+let actx = null;
+function ensureAudio(){ if(!actx){ actx = new (window.AudioContext||window.webkitAudioContext)(); } if(actx.state==='suspended') actx.resume(); }
+
+function tone(freq, dur, type='sine', gain=0.18, delay=0){
+  if(!actx) return;
+  const t0 = actx.currentTime + delay;
+  const osc = actx.createOscillator();
+  const g = actx.createGain();
+  osc.type = type; osc.frequency.setValueAtTime(freq, t0);
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(gain, t0+0.015);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0+dur);
+  osc.connect(g).connect(actx.destination);
+  osc.start(t0); osc.stop(t0+dur+0.02);
+}
+function sfxBeep(high=false){ tone(high?880:520, 0.16, 'square', 0.12); }
+function sfxShutter(){
+  if(!actx) return;
+  const t0 = actx.currentTime;
+  const bufferSize = actx.sampleRate*0.12;
+  const buf = actx.createBuffer(1, bufferSize, actx.sampleRate);
+  const d = buf.getChannelData(0);
+  for(let i=0;i<bufferSize;i++) d[i] = (Math.random()*2-1)*(1-i/bufferSize);
+  const src = actx.createBufferSource(); src.buffer = buf;
+  const g = actx.createGain(); g.gain.setValueAtTime(0.25, t0); g.gain.exponentialRampToValueAtTime(0.001, t0+0.12);
+  src.connect(g).connect(actx.destination); src.start(t0);
+  tone(1400,0.05,'square',0.08,0.02);
+}
+function sfxSnap(){ tone(1200, 0.07, 'triangle', 0.16); tone(1800,0.05,'triangle',0.08,0.03); }
+function sfxShatter(){
+  if(!actx) return;
+  const t0 = actx.currentTime;
+  const bufferSize = actx.sampleRate*0.5;
+  const buf = actx.createBuffer(1, bufferSize, actx.sampleRate);
+  const d = buf.getChannelData(0);
+  for(let i=0;i<bufferSize;i++){ const decay = Math.pow(1-i/bufferSize, 2.2); d[i] = (Math.random()*2-1)*decay; }
+  const src = actx.createBufferSource(); src.buffer = buf;
+  const filt = actx.createBiquadFilter(); filt.type='bandpass'; filt.frequency.value=2200; filt.Q.value=0.6;
+  const g = actx.createGain(); g.gain.setValueAtTime(0.3, t0);
+  src.connect(filt).connect(g).connect(actx.destination); src.start(t0);
+}
+function sfxChime(){ [660,880,1100,1320].forEach((f,i)=>tone(f,0.35,'sine',0.13,i*0.09)); }
+
+/* ============================================================
+   STATE MACHINE
+============================================================ */
+const S = { IDLE:'idle', COUNTDOWN:'countdown', PUZZLE:'puzzle', READY:'ready', SHATTER:'shatter', REVEAL:'reveal', DONE:'done' };
+let state = S.IDLE;
+let handLandmarker = null;
+let running = false;
+let lastVideoTime = -1;
+
+// hand tracking data for current frame
+let hands = []; // [{x,y (index tip, canvas px), pinch:bool, pinchPt:{x,y}, fist:bool, thumb:{x,y}, label:'left'|'right'}]
+let prevPinch = [false, false];
+
+// framing
+let frameRect = null; // {x,y,size} live, square, in canvas px
+
+// countdown
+let countdownStart = 0;
+let countdownLockedRect = null;
+
+// puzzle
+let capturedColorCanvas = null; // offscreen canvas, CAPTURE_SIZE^2, mirrored color crop
+let puzzleOrigin = { x:0, y:0 }; // top-left of puzzle stage within fxCanvas
+let pieces = []; // {id, correctIndex, x, y, w, rot, placed, dragging}
+let placedCount = 0;
+let dragOwner = [null, null]; // per-hand-slot piece id currently dragged
+let mouseDrag = null; // {pieceId, offsetX, offsetY}
+
+// fist-hold
+let fistHoldStart = 0;
+
+// shatter
+let shards = [];
+let shatterStart = 0;
+const SHATTER_MS = 900;
+
+// reveal
+let revealStart = 0;
+const REVEAL_MS = 550;
+let currentPolaroidCanvas = null;
+
+// strip
+let photoIndex = 0;
+let stripData = []; // dataURLs
+let clipUrls = [];
+
+// recording
+let mediaRecorder = null;
+let recordedChunks = [];
+let canvasStream = null;
+
+/* ============================================================
+   INIT / CAMERA / MODEL
+============================================================ */
+startBtn.addEventListener('click', async () => {
+  startBtn.disabled = true;
+  errorMsg.style.display = 'none';
+  loaderRow.style.display = 'flex';
+  loaderText.textContent = 'requesting camera…';
+  ensureAudio();
+  try{
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { width:1280, height:720, facingMode:'user' }, audio:false });
+    video.srcObject = stream;
+    await video.play();
+    resizeCanvases();
+
+    loaderText.textContent = 'loading hand-tracking model…';
+    const vision = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+    try{
+      handLandmarker = await HandLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+          delegate: "GPU"
+        },
+        numHands: 2,
+        runningMode: "VIDEO",
+        minHandDetectionConfidence: 0.55,
+        minHandPresenceConfidence: 0.55,
+        minTrackingConfidence: 0.55
+      });
+    }catch(gpuErr){
+      loaderText.textContent = 'falling back to CPU…';
+      handLandmarker = await HandLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+          delegate: "CPU"
+        },
+        numHands: 2,
+        runningMode: "VIDEO"
+      });
+    }
+
+    startOverlay.classList.add('hidden');
+    running = true;
+    statusDot.className = 'status-dot live';
+    statusText.textContent = 'tracking';
+    requestAnimationFrame(loop);
+  }catch(err){
+    console.error(err);
+    loaderRow.style.display = 'none';
+    startBtn.disabled = false;
+    errorMsg.style.display = 'block';
+    errorMsg.textContent = err && err.name === 'NotAllowedError'
+      ? 'Camera access was blocked. Allow camera permission for this page and try again.'
+      : 'Could not start camera or load the hand-tracking model. Check your connection and try again.';
+  }
+});
+
+window.addEventListener('resize', resizeCanvases);
+function resizeCanvases(){
+  const wrap = document.getElementById('stageWrap');
+  const w = wrap.clientWidth, h = wrap.clientHeight;
+  [handCanvas, fxCanvas].forEach(c => { c.width = w; c.height = h; });
+  puzzleOrigin.x = (w - PUZZLE_CANVAS_SIZE)/2;
+  puzzleOrigin.y = (h - PUZZLE_CANVAS_SIZE)/2;
+}
+
+/* ============================================================
+   MAIN LOOP
+============================================================ */
+function loop(){
+  if(!running) return;
+  if(video.currentTime !== lastVideoTime){
+    lastVideoTime = video.currentTime;
+    const result = handLandmarker.detectForVideo(video, performance.now());
+    processHands(result);
+  }
+  drawHandOverlay();
+  updateState();
+  renderFx();
+  requestAnimationFrame(loop);
+}
+
+/* ============================================================
+   HAND PROCESSING
+   Video/canvas are CSS-mirrored as a group (#stageMirror), so raw
+   normalized landmark coords map directly onto canvas px and will
+   *appear* correctly mirrored on screen — no manual flipping needed.
+   MediaPipe's handedness label is computed on the unmirrored frame,
+   so on a mirrored/selfie view the label is inverted relative to
+   the user's actual hand — we correct that when tagging hands.
+============================================================ */
+const smoothedByLabel = {};   // label -> array of 21 {x,y,z}
+const lastSeenByLabel = {};   // label -> timestamp
+
+function smoothLandmarks(label, lm, now){
+  const lastSeen = lastSeenByLabel[label] || 0;
+  const stale = (now - lastSeen) > HAND_TIMEOUT_MS;
+  lastSeenByLabel[label] = now;
+
+  if(stale || !smoothedByLabel[label]){
+    smoothedByLabel[label] = lm.map(p => ({ x:p.x, y:p.y, z:p.z||0 }));
+    return smoothedByLabel[label];
+  }
+  const prev = smoothedByLabel[label];
+  const a = LANDMARK_SMOOTH;
+  for(let i=0;i<lm.length;i++){
+    prev[i].x = prev[i].x*a + lm[i].x*(1-a);
+    prev[i].y = prev[i].y*a + lm[i].y*(1-a);
+    prev[i].z = prev[i].z*a + (lm[i].z||0)*(1-a);
+  }
+  return prev;
+}
+
+function processHands(result){
+  hands = [];
+  if(!result || !result.landmarks) return;
+  const w = handCanvas.width, h = handCanvas.height;
+  const now = performance.now();
+  const seenLabels = new Set();
+
+  for(let i=0;i<result.landmarks.length;i++){
+    const rawLabel = result.handedness && result.handedness[i] && result.handedness[i][0]
+      ? result.handedness[i][0].categoryName : 'Right';
+    const label = rawLabel === 'Left' ? 'right' : 'left'; // corrected for mirrored view
+    seenLabels.add(label);
+
+    const lm = smoothLandmarks(label, result.landmarks[i], now);
+    const wrist = lm[0], thumbTip = lm[4], indexMcp = lm[5], indexTip = lm[8],
+          middleMcp = lm[9], middleTip = lm[12], ringMcp = lm[13], ringTip = lm[16],
+          pinkyMcp = lm[17], pinkyTip = lm[20];
+
+    const scale = dist(wrist, middleMcp) || 0.001;
+    const pinchDist = dist(thumbTip, indexTip) / scale;
+
+    const curled = (tip, mcp) => dist(tip, wrist) < dist(mcp, wrist) * 1.05;
+    const fist = curled(indexTip, indexMcp) && curled(middleTip, middleMcp) &&
+                 curled(ringTip, ringMcp) && curled(pinkyTip, pinkyMcp);
+
+    hands.push({
+      label,
+      x: indexTip.x * w, y: indexTip.y * h,
+      thumbX: thumbTip.x * w, thumbY: thumbTip.y * h,
+      pinchDist,
+      fist,
+      raw: lm
+    });
+  }
+
+  // drop smoothing history for hands that vanished, so a re-entering hand starts fresh
+  Object.keys(smoothedByLabel).forEach(lbl => { if(!seenLabels.has(lbl)) delete smoothedByLabel[lbl]; });
+
+  // stable pinch with hysteresis, keyed by label so left/right hands don't get confused
+  const byLabel = {};
+  hands.forEach(hd => byLabel[hd.label] = hd);
+  ['left','right'].forEach(lbl => {
+    const hd = byLabel[lbl];
+    if(!hd){ pinchStateByLabel[lbl] = false; return; }
+    const wasOn = pinchStateByLabel[lbl];
+    const nowOn = wasOn ? hd.pinchDist < PINCH_OFF : hd.pinchDist < PINCH_ON;
+    pinchStateByLabel[lbl] = nowOn;
+    hd.pinch = nowOn;
+    hd.pinchPt = { x:(hd.x+hd.thumbX)/2, y:(hd.y+hd.thumbY)/2 };
+  });
+
+  updatePinchMeters(byLabel);
+}
+const pinchStateByLabel = { left:false, right:false };
+
+function updatePinchMeters(byLabel){
+  const show = state === S.IDLE || state === S.COUNTDOWN;
+  pinchMeters.style.display = show ? 'flex' : 'none';
+  if(!show) return;
+  [['left',meterL],['right',meterR]].forEach(([lbl, el]) => {
+    const hd = byLabel[lbl];
+    if(!hd){ el.style.width = '0%'; el.classList.remove('hot'); return; }
+    // 0% at fully open (>= PINCH_OFF*1.3), 100% at fully pinched (0 distance)
+    const span = PINCH_OFF * 1.3;
+    const pct = Math.max(0, Math.min(1, 1 - hd.pinchDist/span));
+    el.style.width = (pct*100).toFixed(0) + '%';
+    el.classList.toggle('hot', hd.pinch);
+  });
+}
+
+function dist(a,b){ const dx=a.x-b.x, dy=a.y-b.y, dz=(a.z||0)-(b.z||0); return Math.sqrt(dx*dx+dy*dy+dz*dz); }
+
+/* ============================================================
+   HAND OVERLAY (skeleton dots on the mirrored hand canvas)
+============================================================ */
+const HAND_CONN = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
+  [9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+
+function drawHandOverlay(){
+  hctx.clearRect(0,0,handCanvas.width,handCanvas.height);
+  const w = handCanvas.width, h = handCanvas.height;
+  hands.forEach(hd => {
+    const color = hd.label === 'left' ? '#4ff2ff' : '#ff4fd8';
+    hctx.strokeStyle = color; hctx.globalAlpha = 0.55; hctx.lineWidth = 1.5;
+    hctx.beginPath();
+    HAND_CONN.forEach(([a,b]) => {
+      const p1 = hd.raw[a], p2 = hd.raw[b];
+      hctx.moveTo(p1.x*w, p1.y*h); hctx.lineTo(p2.x*w, p2.y*h);
+    });
+    hctx.stroke();
+    hctx.globalAlpha = 1;
+    hctx.fillStyle = color;
+    hd.raw.forEach(p => { hctx.beginPath(); hctx.arc(p.x*w, p.y*h, 2.2, 0, Math.PI*2); hctx.fill(); });
+    // pinch point glow
+    if(hd.pinch){
+      hctx.save();
+      hctx.shadowBlur = 18; hctx.shadowColor = color;
+      hctx.beginPath(); hctx.arc(hd.pinchPt.x, hd.pinchPt.y, 8, 0, Math.PI*2);
+      hctx.fillStyle = color; hctx.fill();
+      hctx.restore();
+    }
+    if(hd.fist){
+      hctx.save();
+      hctx.strokeStyle = '#ffcf5c'; hctx.lineWidth = 2; hctx.globalAlpha = 0.8;
+      hctx.beginPath(); hctx.arc(hd.raw[0].x*w, hd.raw[0].y*h, 34, 0, Math.PI*2); hctx.stroke();
+      hctx.restore();
+    }
+  });
+}
+
+/* ============================================================
+   STATE MACHINE UPDATE
+============================================================ */
+function setHud(msg, sub=''){ hudMsg.textContent = msg; hudSub.textContent = sub; }
+function setStatus(text, cls){ statusText.textContent = text; statusDot.className = 'status-dot ' + (cls||''); }
+
+function updateState(){
+  switch(state){
+    case S.IDLE: updateIdle(); break;
+    case S.COUNTDOWN: updateCountdown(); break;
+    case S.PUZZLE: updatePuzzle(); break;
+    case S.READY: updateReady(); break;
+    case S.SHATTER: updateShatter(); break;
+    case S.REVEAL: updateReveal(); break;
+    case S.DONE: break;
+  }
+}
+
+function updateIdle(){
+  if(hands.length < 2){
+    frameRect = null;
+    setStatus('tracking', 'live');
+    setHud('show both hands to begin', hands.length===1 ? '1 of 2 hands detected' : '');
+    return;
+  }
+  setStatus('framing', 'live');
+  const [a,b] = hands;
+  const minX = Math.min(a.x,b.x), maxX = Math.max(a.x,b.x);
+  const minY = Math.min(a.y,b.y), maxY = Math.max(a.y,b.y);
+  const cx = (minX+maxX)/2, cy=(minY+maxY)/2;
+  const size = Math.max(120, Math.max(maxX-minX, maxY-minY) * 1.15);
+  const target = { x: cx-size/2, y: cy-size/2, size };
+  if(frameRect){
+    const k = 0.35; // reticle lerp — softens jitter without feeling laggy
+    frameRect = {
+      x: frameRect.x + (target.x-frameRect.x)*k,
+      y: frameRect.y + (target.y-frameRect.y)*k,
+      size: frameRect.size + (target.size-frameRect.size)*k
+    };
+  } else {
+    frameRect = target;
+  }
+  setHud('pinch with both hands to capture', 'index fingers frame the shot');
+
+  if(a.pinch && b.pinch){
+    countdownLockedRect = { ...frameRect };
+    countdownStart = performance.now();
+    state = S.COUNTDOWN;
+    setStatus('locked', 'warn');
+  }
+}
+
+let lastBeepSecond = -1;
+function updateCountdown(){
+  if(hands.length < 2){
+    // hands dropped out mid-lock — cancel back to framing rather than capturing blind
+    lastBeepSecond = -1;
+    state = S.IDLE;
+    setStatus('tracking', 'live');
+    setHud('countdown cancelled', 'show both hands to try again');
+    return;
+  }
+  const elapsed = (performance.now() - countdownStart) / 1000;
+  const remaining = COUNTDOWN_SECONDS - elapsed;
+  const secondsLeft = Math.ceil(remaining);
+  if(secondsLeft !== lastBeepSecond && secondsLeft > 0 && secondsLeft <= COUNTDOWN_SECONDS){
+    lastBeepSecond = secondsLeft; sfxBeep(secondsLeft===1);
+  }
+  setHud(`capturing in ${Math.max(0,secondsLeft)}…`, 'hold still');
+  if(remaining <= 0){
+    lastBeepSecond = -1;
+    capturePhoto(countdownLockedRect);
+  }
+}
+
+function updateReady(){
+  setStatus('ready to save', 'hot');
+  setHud('make a fist to save this puzzle', 'hold for a beat');
+  const anyFist = hands.some(h => h.fist);
+  if(anyFist){
+    if(fistHoldStart === 0) fistHoldStart = performance.now();
+    const held = performance.now() - fistHoldStart;
+    if(held > FIST_HOLD_MS) startShatter();
+  } else {
+    fistHoldStart = 0;
+  }
+}
+
+function updateShatter(){
+  const t = performance.now() - shatterStart;
+  if(t > SHATTER_MS){ startReveal(); }
+}
+
+function updateReveal(){
+  const t = performance.now() - revealStart;
+  if(t > REVEAL_MS + 700){ finishPhoto(); }
+}
+
+/* ============================================================
+   CAPTURE
+============================================================ */
+function capturePhoto(rect){
+  sfxShutter();
+  flashOverlay.style.transition = 'none';
+  flashOverlay.style.opacity = '1';
+  requestAnimationFrame(() => {
+    flashOverlay.style.transition = 'opacity 0.5s ease';
+    flashOverlay.style.opacity = '0';
+  });
+
+  // crop from the *unmirrored* video, but mirror while drawing so the
+  // resulting photo matches what the user saw on screen (a natural selfie mirror).
+  const vw = video.videoWidth, vh = video.videoHeight;
+  const cw = handCanvas.width, chh = handCanvas.height;
+  const scaleX = vw/cw, scaleY = vh/chh;
+  const sx = rect.x*scaleX, sy = rect.y*scaleY, ssize = rect.size*Math.min(scaleX,scaleY);
+
+  const off = document.createElement('canvas');
+  off.width = CAPTURE_SIZE; off.height = CAPTURE_SIZE;
+  const octx = off.getContext('2d');
+  octx.save();
+  octx.translate(CAPTURE_SIZE,0); octx.scale(-1,1);
+  octx.drawImage(video, sx, sy, ssize, ssize, 0, 0, CAPTURE_SIZE, CAPTURE_SIZE);
+  octx.restore();
+  capturedColorCanvas = off;
+
+  setupPuzzle();
+  startRecordingIfEnabled();
+  state = S.PUZZLE;
+}
+
+/* ============================================================
+   PUZZLE
+============================================================ */
+function setupPuzzle(){
+  pieces = [];
+  placedCount = 0;
+  dragOwner = [null, null];
+
+  const order = shuffle([...Array(PIECES).keys()]);
+  // scatter positions around the stage, avoiding the exact center grid
+  const stageSize = PUZZLE_CANVAS_SIZE;
+  const gridSize = TILE * GRID * 0.72; // rendered grid slightly smaller than capture tile math for visual balance
+  const pieceW = gridSize / GRID;
+
+  for(let i=0;i<PIECES;i++){
+    const correctIndex = order[i];
+    let sx, sy, tries=0;
+    do{
+      const ring = Math.random() < 0.5 ? -1 : 1;
+      sx = Math.random() * (stageSize - pieceW);
+      sy = ring < 0 ? Math.random()*70 : stageSize - pieceW - Math.random()*70;
+      if(Math.random() < 0.4){ sx = ring<0 ? Math.random()*60 : stageSize-pieceW-Math.random()*60; sy = Math.random()*(stageSize-pieceW); }
+      tries++;
+    } while(tries < 8);
+
+    pieces.push({
+      id:i, correctIndex,
+      x:sx, y:sy, w:pieceW,
+      rot:(Math.random()*16-8),
+      placed:false, dragging:false
+    });
+  }
+  placedCount = 0;
+  setStatus('puzzle', 'live');
+  setHud('pinch a piece to drag it', '0 of 9 placed');
+}
+
+function gridPieceW(){ return (TILE*GRID*0.72)/GRID; }
+function gridOrigin(){
+  const gridSize = TILE*GRID*0.72;
+  return { x:(PUZZLE_CANVAS_SIZE-gridSize)/2, y:(PUZZLE_CANVAS_SIZE-gridSize)/2, size:gridSize };
+}
+
+function updatePuzzle(){
+  const origin = gridOrigin();
+  const pw = gridPieceW();
+
+  hands.forEach((hd, hi) => {
+    const localX = hd.pinchPt.x - puzzleOrigin.x;
+    const localY = hd.pinchPt.y - puzzleOrigin.y;
+    const key = hd.label === 'left' ? 0 : 1;
+    const wasPinch = prevPinch[key];
+
+    if(hd.pinch && !wasPinch){
+      // pinch just started: try to grab nearest unplaced piece under point
+      let best = null, bestD = 9999;
+      pieces.forEach(p => {
+        if(p.placed) return;
+        const cx = p.x + p.w/2, cy = p.y + p.w/2;
+        const d = Math.hypot(cx-localX, cy-localY);
+        if(d < p.w*0.75 && d < bestD){ bestD = d; best = p; }
+      });
+      if(best){ best.dragging = true; dragOwner[key] = best.id; }
+    }
+
+    if(hd.pinch && dragOwner[key] !== null){
+      const p = pieces.find(pp => pp.id === dragOwner[key]);
+      if(p){ p.x = localX - p.w/2; p.y = localY - p.w/2; }
+    }
+
+    if(!hd.pinch && wasPinch && dragOwner[key] !== null){
+      const p = pieces.find(pp => pp.id === dragOwner[key]);
+      if(p){ p.dragging = false; tryPlace(p, origin, pw); }
+      dragOwner[key] = null;
+    }
+    prevPinch[key] = hd.pinch;
+  });
+
+  setHud('pinch a piece to drag it', `${placedCount} of ${PIECES} placed`);
+}
+
+function tryPlace(p, origin, pw){
+  const row = Math.floor(p.correctIndex / GRID), col = p.correctIndex % GRID;
+  const targetX = origin.x + col*pw, targetY = origin.y + row*pw;
+  const cx = p.x+p.w/2, cy = p.y+p.w/2;
+  const tcx = targetX+pw/2, tcy = targetY+pw/2;
+  if(Math.hypot(cx-tcx, cy-tcy) < SNAP_RADIUS){
+    p.x = targetX; p.y = targetY; p.w = pw; p.rot = 0; p.placed = true;
+    placedCount++;
+    sfxSnap();
+    if(placedCount === PIECES){
+      state = S.READY;
+      fistHoldStart = 0;
+    }
+  }
+}
+
+// mouse/touch fallback for dragging pieces
+let pointerHandId = null;
+fxCanvas.addEventListener('pointerdown', e => {
+  if(state !== S.PUZZLE) return;
+  const rect = fxCanvas.getBoundingClientRect();
+  const localX = (e.clientX-rect.left) - puzzleOrigin.x;
+  const localY = (e.clientY-rect.top) - puzzleOrigin.y;
+  let best=null, bestD=9999;
+  pieces.forEach(p=>{
+    if(p.placed) return;
+    const cx=p.x+p.w/2, cy=p.y+p.w/2;
+    const d=Math.hypot(cx-localX,cy-localY);
+    if(d<p.w*0.85 && d<bestD){bestD=d;best=p;}
+  });
+  if(best){ mouseDrag = { id:best.id, offX: localX-best.x, offY: localY-best.y }; }
+});
+window.addEventListener('pointermove', e => {
+  if(!mouseDrag || state !== S.PUZZLE) return;
+  const rect = fxCanvas.getBoundingClientRect();
+  const localX = (e.clientX-rect.left) - puzzleOrigin.x;
+  const localY = (e.clientY-rect.top) - puzzleOrigin.y;
+  const p = pieces.find(pp=>pp.id===mouseDrag.id);
+  if(p){ p.x = localX-mouseDrag.offX; p.y = localY-mouseDrag.offY; }
+});
+window.addEventListener('pointerup', () => {
+  if(!mouseDrag) return;
+  const p = pieces.find(pp=>pp.id===mouseDrag.id);
+  if(p) tryPlace(p, gridOrigin(), gridPieceW());
+  mouseDrag = null;
+});
+
+window.addEventListener('keydown', e => {
+  if(e.code === 'Space' && state === S.IDLE){ e.preventDefault(); manualCapture(); }
+  if(e.code === 'Enter' && state === S.READY){ startShatter(); }
+});
+function manualCapture(){
+  const rect = frameRect || { x: fxCanvas.width/2-140, y: fxCanvas.height/2-140, size:280 };
+  countdownLockedRect = rect; countdownStart = performance.now(); state = S.COUNTDOWN;
+}
+
+/* ============================================================
+   SHATTER + REVEAL
+============================================================ */
+function startShatter(){
+  state = S.SHATTER;
+  shatterStart = performance.now();
+  sfxShatter();
+  const origin = gridOrigin(); const pw = gridPieceW();
+  shards = [];
+  for(let row=0; row<GRID; row++){
+    for(let col=0; col<GRID; col++){
+      for(let s=0; s<4; s++){ // 4 shards per tile
+        const cx = origin.x + col*pw + pw/2, cy = origin.y + row*pw + pw/2;
+        const ang = Math.random()*Math.PI*2;
+        shards.push({
+          x:cx, y:cy,
+          vx: Math.cos(ang)*(2+Math.random()*5),
+          vy: Math.sin(ang)*(2+Math.random()*5) - 2,
+          rot: Math.random()*Math.PI, vrot:(Math.random()-0.5)*0.3,
+          size: pw*0.42,
+          srcX: col*pw/pw*TILE + (s%2)*TILE/2, srcY: row*pw/pw*TILE + (s<2?0:TILE/2),
+          gray: true, life: 1
+        });
+      }
+    }
+  }
+  stopRecordingSoon();
+}
+
+function startReveal(){
+  state = S.REVEAL;
+  revealStart = performance.now();
+  sfxChime();
+  currentPolaroidCanvas = buildPolaroid(capturedColorCanvas, photoIndex+1);
+}
+
+function finishPhoto(){
+  photoIndex++;
+  const dataUrl = currentPolaroidCanvas.toDataURL('image/png');
+  stripData.push(dataUrl);
+  addStripThumb(dataUrl);
+  updateProgressDots();
+
+  if(photoIndex >= MAX_PHOTOS){
+    state = S.DONE;
+    showStripModal();
+  } else {
+    state = S.IDLE;
+    frameRect = null;
+    setStatus('tracking', 'live');
+  }
+}
+
+function buildPolaroid(colorCanvas, num){
+  const W = 400, H = 500, PAD = 26, PHOTO = W-PAD*2;
+  const c = document.createElement('canvas'); c.width=W; c.height=H;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#f7f5ef'; ctx.fillRect(0,0,W,H);
+  ctx.save();
+  ctx.shadowColor='rgba(0,0,0,0.35)'; ctx.shadowBlur=14; ctx.shadowOffsetY=6;
+  ctx.drawImage(colorCanvas, PAD, PAD, PHOTO, PHOTO);
+  ctx.restore();
+  // subtle vignette on the photo
+  const grad = ctx.createRadialGradient(W/2,PAD+PHOTO/2, PHOTO*0.3, W/2,PAD+PHOTO/2, PHOTO*0.72);
+  grad.addColorStop(0,'rgba(0,0,0,0)'); grad.addColorStop(1,'rgba(0,0,0,0.28)');
+  ctx.fillStyle = grad; ctx.fillRect(PAD,PAD,PHOTO,PHOTO);
+
+  const dateStr = new Date().toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});
+  ctx.fillStyle = '#2a2a2a';
+  ctx.font = "700 30px 'Caveat', cursive";
+  ctx.textAlign = 'left';
+  ctx.fillText(`No. ${num}`, PAD, H-42);
+  ctx.font = "500 22px 'Caveat', cursive";
+  ctx.fillStyle = '#555';
+  ctx.textAlign = 'right';
+  ctx.fillText(dateStr, W-PAD, H-42);
+  return c;
+}
+
+function addStripThumb(dataUrl){
+  stripEmpty.style.display = 'none';
+  const div = document.createElement('div');
+  div.className = 'polaroid-thumb';
+  const img = document.createElement('img'); img.src = dataUrl;
+  div.appendChild(img);
+  const cap = document.createElement('div'); cap.className='cap'; cap.textContent = `#${photoIndex}`;
+  div.appendChild(cap);
+  const lastClip = clipUrls[clipUrls.length-1];
+  if(lastClip){
+    const a = document.createElement('a');
+    a.href = lastClip; a.download = `puzzlecam-solve-${photoIndex}.webm`;
+    a.className = 'clip-link'; a.title = 'Download solve clip'; a.textContent = '▶';
+    div.appendChild(a);
+  }
+  stripEl.prepend(div);
+  sideCount.textContent = `${photoIndex} / ${MAX_PHOTOS}`;
+}
+function updateProgressDots(){ dots.forEach((d,i)=> d.classList.toggle('on', i < photoIndex)); }
+
+function showStripModal(){
+  const W=340, H=1000+30, count=stripData.length;
+  const cw = 300, ch = 340, gap=14, pad=16;
+  const totalH = pad*2 + count*ch + (count-1)*gap;
+  stripCanvas.width = cw+pad*2; stripCanvas.height = totalH;
+  const ctx = stripCanvas.getContext('2d');
+  ctx.fillStyle = '#f7f5ef'; ctx.fillRect(0,0,stripCanvas.width, stripCanvas.height);
+  let y = pad;
+  const imgs = stripData.map(src => { const im = new Image(); im.src = src; return im; });
+  function draw(){
+    ctx.clearRect(0,0,stripCanvas.width, stripCanvas.height);
+    ctx.fillStyle = '#f7f5ef'; ctx.fillRect(0,0,stripCanvas.width, stripCanvas.height);
+    let yy = pad;
+    imgs.forEach(im => { ctx.drawImage(im, pad, yy, cw, ch); yy += ch+gap; });
+  }
+  let loaded = 0;
+  imgs.forEach(im => { im.onload = () => { loaded++; if(loaded===imgs.length) draw(); }; });
+  stripModal.classList.remove('hidden');
+}
+downloadStripBtn.addEventListener('click', () => {
+  const a = document.createElement('a');
+  a.href = stripCanvas.toDataURL('image/png');
+  a.download = 'puzzlecam-strip.png';
+  a.click();
+});
+closeModalBtn.addEventListener('click', () => {
+  stripModal.classList.add('hidden');
+  state = S.IDLE;
+});
+resetBtn.addEventListener('click', () => {
+  photoIndex = 0; stripData = []; clipUrls = [];
+  stripEl.innerHTML = ''; stripEl.appendChild(stripEmpty); stripEmpty.style.display='block';
+  sideCount.textContent = '0 / 3';
+  updateProgressDots();
+  state = S.IDLE;
+  stripModal.classList.add('hidden');
+});
+
+/* ============================================================
+   RECORDING (optional)
+============================================================ */
+function startRecordingIfEnabled(){
+  if(!recordToggle.checked) return;
+  try{
+    canvasStream = fxCanvas.captureStream(30);
+    recordedChunks = [];
+    mediaRecorder = new MediaRecorder(canvasStream, { mimeType:'video/webm' });
+    mediaRecorder.ondataavailable = e => { if(e.data.size>0) recordedChunks.push(e.data); };
+    mediaRecorder.onstop = () => {
+      const blob = new Blob(recordedChunks, { type:'video/webm' });
+      clipUrls.push(URL.createObjectURL(blob));
+    };
+    mediaRecorder.start();
+  }catch(e){ console.warn('Recording unavailable', e); }
+}
+function stopRecordingSoon(){
+  if(mediaRecorder && mediaRecorder.state === 'recording'){
+    setTimeout(() => { try{ mediaRecorder.stop(); }catch(e){} }, 50);
+  }
+}
+
+/* ============================================================
+   RENDER — everything drawn on fxCanvas (not mirrored, screen space)
+============================================================ */
+function renderFx(){
+  fctx.clearRect(0,0,fxCanvas.width,fxCanvas.height);
+
+  if(state === S.IDLE && frameRect){
+    drawReticle(frameRect, hands.length===2 && hands.every(h=>h.pinch));
+  }
+  if(state === S.COUNTDOWN && countdownLockedRect){
+    drawReticle(countdownLockedRect, true, true);
+    drawCountdownNumber();
+  }
+  if(state === S.PUZZLE || state === S.READY){
+    drawPuzzleStage();
+  }
+  if(state === S.SHATTER){
+    drawPuzzleGridGhost();
+    drawShards();
+  }
+  if(state === S.REVEAL){
+    drawPolaroidReveal();
+  }
+}
+
+function drawReticle(rect, active, big=false){
+  const { x, y, size } = rect;
+  const c = active ? '#ffcf5c' : '#4ff2ff';
+  fctx.save();
+  fctx.strokeStyle = c; fctx.lineWidth = big?3:2.4;
+  fctx.shadowColor = c; fctx.shadowBlur = active?18:8;
+  const b = size*0.16; // bracket length
+  [[x,y,1,1],[x+size,y,-1,1],[x,y+size,1,-1],[x+size,y+size,-1,-1]].forEach(([cx,cy,dx,dy])=>{
+    fctx.beginPath();
+    fctx.moveTo(cx, cy+b*dy); fctx.lineTo(cx,cy); fctx.lineTo(cx+b*dx, cy);
+    fctx.stroke();
+  });
+  // scan line
+  const t = (performance.now()%1600)/1600;
+  fctx.globalAlpha = 0.55;
+  fctx.beginPath(); fctx.moveTo(x, y+size*t); fctx.lineTo(x+size, y+size*t); fctx.stroke();
+  fctx.restore();
+}
+
+function drawCountdownNumber(){
+  const elapsed = (performance.now()-countdownStart)/1000;
+  const remaining = Math.max(0, COUNTDOWN_SECONDS - elapsed);
+  const n = Math.ceil(remaining);
+  if(n<=0) return;
+  const cx = fxCanvas.width/2, cy = fxCanvas.height/2;
+  const frac = 1-(remaining - Math.floor(remaining));
+  fctx.save();
+  fctx.translate(cx,cy);
+  fctx.globalAlpha = 1-frac*0.4;
+  const scale = 1+frac*0.5;
+  fctx.scale(scale,scale);
+  fctx.font = "900 120px 'Orbitron', sans-serif";
+  fctx.textAlign='center'; fctx.textBaseline='middle';
+  fctx.shadowColor = '#ffcf5c'; fctx.shadowBlur = 30;
+  fctx.fillStyle = 'rgba(255,207,92,0.92)';
+  fctx.fillText(n, 0, 0);
+  fctx.restore();
+}
+
+function drawPuzzleStage(){
+  const origin = gridOrigin(); const pw = gridPieceW();
+  fctx.save();
+  fctx.translate(puzzleOrigin.x, puzzleOrigin.y);
+
+  // panel bg
+  fctx.fillStyle = 'rgba(8,12,20,0.55)';
+  roundRect(fctx, -20,-20, PUZZLE_CANVAS_SIZE+40, PUZZLE_CANVAS_SIZE+40, 18);
+  fctx.fill();
+
+  // grid slots
+  for(let row=0; row<GRID; row++){
+    for(let col=0; col<GRID; col++){
+      const gx = origin.x+col*pw, gy = origin.y+row*pw;
+      fctx.save();
+      fctx.strokeStyle = 'rgba(79,242,255,0.35)';
+      fctx.setLineDash([6,5]);
+      fctx.lineWidth = 1.4;
+      fctx.strokeRect(gx+2, gy+2, pw-4, pw-4);
+      fctx.restore();
+    }
+  }
+
+  // unplaced pieces first, then placed (placed drawn on top so grid looks clean at the end)
+  const unplaced = pieces.filter(p=>!p.placed);
+  const placed = pieces.filter(p=>p.placed);
+  [...unplaced, ...placed].forEach(p => drawPiece(p, origin, pw));
+
+  fctx.restore();
+}
+
+function drawPiece(p, origin, pw){
+  const row = Math.floor(p.correctIndex/GRID), col = p.correctIndex%GRID;
+  const sx = col*TILE, sy = row*TILE;
+  fctx.save();
+  const cx = p.x+p.w/2, cy = p.y+p.w/2;
+  fctx.translate(cx,cy);
+  fctx.rotate((p.rot||0)*Math.PI/180);
+  if(p.dragging){ fctx.shadowColor = '#ff4fd8'; fctx.shadowBlur = 22; }
+  else if(!p.placed){ fctx.shadowColor = 'rgba(0,0,0,0.5)'; fctx.shadowBlur = 8; }
+  fctx.filter = 'grayscale(1) contrast(1.08)';
+  fctx.drawImage(capturedColorCanvas, sx, sy, TILE, TILE, -p.w/2, -p.w/2, p.w, p.w);
+  fctx.filter = 'none';
+  if(!p.placed){
+    fctx.strokeStyle = p.dragging ? '#ff4fd8' : 'rgba(255,255,255,0.4)';
+    fctx.lineWidth = 1.5;
+    fctx.strokeRect(-p.w/2,-p.w/2,p.w,p.w);
+  } else {
+    fctx.strokeStyle = 'rgba(79,242,255,0.7)';
+    fctx.lineWidth = 1.2;
+    fctx.strokeRect(-p.w/2,-p.w/2,p.w,p.w);
+  }
+  fctx.restore();
+}
+
+function drawPuzzleGridGhost(){
+  fctx.save();
+  fctx.globalAlpha = Math.max(0, 1-(performance.now()-shatterStart)/300);
+  fctx.translate(puzzleOrigin.x, puzzleOrigin.y);
+  const origin = gridOrigin(); const pw = gridPieceW();
+  pieces.forEach(p => drawPiece(p, origin, pw));
+  fctx.restore();
+}
+
+function drawShards(){
+  const t = performance.now()-shatterStart;
+  const dt = 1;
+  fctx.save();
+  fctx.translate(puzzleOrigin.x, puzzleOrigin.y);
+  shards.forEach(s => {
+    s.x += s.vx*dt; s.y += s.vy*dt; s.vy += 0.22*dt; s.rot += s.vrot*dt;
+    s.life = Math.max(0, 1 - t/SHATTER_MS);
+    fctx.save();
+    fctx.globalAlpha = s.life;
+    fctx.translate(s.x, s.y); fctx.rotate(s.rot);
+    fctx.filter = 'grayscale(1) brightness(1.1)';
+    fctx.drawImage(capturedColorCanvas, s.srcX, s.srcY, TILE/2, TILE/2, -s.size/2, -s.size/2, s.size, s.size);
+    fctx.filter = 'none';
+    fctx.strokeStyle = 'rgba(79,242,255,0.5)'; fctx.lineWidth=1;
+    fctx.strokeRect(-s.size/2,-s.size/2,s.size,s.size);
+    fctx.restore();
+  });
+  fctx.restore();
+}
+
+function drawPolaroidReveal(){
+  const t = Math.min(1, (performance.now()-revealStart)/REVEAL_MS);
+  const ease = 1-Math.pow(1-t,3);
+  const cx = fxCanvas.width/2, cy = fxCanvas.height/2;
+  const w = 260*ease + 40*(1-ease), h = w*1.25;
+  fctx.save();
+  fctx.globalAlpha = Math.min(1, t*1.6);
+  fctx.translate(cx,cy);
+  fctx.rotate((1-ease)*0.25);
+  fctx.shadowColor='rgba(0,0,0,0.6)'; fctx.shadowBlur=30;
+  fctx.drawImage(currentPolaroidCanvas, -w/2, -h/2, w, h);
+  fctx.restore();
+}
+
+function roundRect(ctx,x,y,w,h,r){
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);
+  ctx.arcTo(x+w,y,x+w,y+h,r);
+  ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);
+  ctx.arcTo(x,y,x+w,y,r);
+  ctx.closePath();
+}
+
+function shuffle(arr){
+  for(let i=arr.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [arr[i],arr[j]]=[arr[j],arr[i]]; }
+  return arr;
+}
+</script>
+</body>
+</html>
